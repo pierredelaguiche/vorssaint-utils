@@ -372,6 +372,15 @@ enum NotchMusicHardeningTests {
                      "a reading without a title is never announced")
         suite.expect(!tracker.isNewSong(reading("Four"), first: true) && !tracker.isNewSong(reading("Four"), first: false),
                      "a reader that starts again or changes source reports its song without announcing it")
+        var tabs = NotchTrackChange()
+        let start = Date()
+        _ = tabs.isNewSong(reading("Tab A"), first: true, now: start)
+        suite.expect(tabs.isNewSong(reading("Tab B"), first: false, now: start + 1)
+                     && !tabs.isNewSong(reading("Tab A"), first: false, now: start + 2)
+                     && !tabs.isNewSong(reading("Tab B"), first: false, now: start + 3),
+                     "two tabs handing Now Playing back and forth announce no song twice")
+        suite.expect(tabs.isNewSong(reading("Tab A"), first: false, now: start + 3 + NotchTrackChange.recentWindow + 1),
+                     "a song back after a while is new again")
         tracker.reset()
         suite.expect(!tracker.isNewSong(reading("Five"), first: false),
                      "after the reader stops, a player's first song is not a change")

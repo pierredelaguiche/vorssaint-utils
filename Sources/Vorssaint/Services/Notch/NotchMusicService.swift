@@ -43,6 +43,33 @@ final class NotchMusicService: ObservableObject {
     /// Immediate visual acknowledgement of an accepted swipe, before metadata arrives.
     let gestureSkips = PassthroughSubject<Bool, Never>()
     private var trackChange = NotchTrackChange()
+
+    // MARK: Browser tabs as sources of their own
+    /// A browser tab the add-on lists, as a player.
+    struct TabSource: Equatable {
+        let id: Int
+        let title: String
+        let site: String
+        let playback: NotchPlayback
+        var artwork: NSImage?
+
+        static func == (a: TabSource, b: TabSource) -> Bool {
+            a.id == b.id && a.title == b.title && a.site == b.site && a.playback == b.playback && a.artwork === b.artwork
+        }
+    }
+    @Published private(set) var tabSources: [TabSource] = []
+    /// What macOS's own Now Playing reports, whatever the island follows.
+    @Published private(set) var systemPlayback: NotchPlayback?
+    @Published private(set) var systemArtwork: NSImage?
+    /// The tab the island follows; nil while it follows macOS's player.
+    @Published private(set) var currentTabID: Int?
+    var pinnedTabID: Int? { if case .tab(let id) = mediaSources.pinned { return id }; return nil }
+    private var mediaSources = NotchMediaSources()
+    /// Sends a command to a tab; nil for a command that is not a tab's.
+    var tabCommandRoute: ((Int, Command, NotchPlayback) -> Bool?)?
+    private var systemReading: Reading?
+    private var tintCache: (image: NSImage, tint: NotchArtworkTint?)?
+
     private struct Reading {
         let playback: NotchPlayback?
         let artwork: NSImage?
@@ -246,7 +273,7 @@ final class NotchMusicService: ObservableObject {
         // takes its place was paused. During a gap it had left, the song it
         // lists again can be its next one, still loading.
         let listing = gapWork == nil ? reading.sources : []
-        if let current = playback, !awaitingPlayback,
+        if let current = systemReading?.playback ?? playback, !awaitingPlayback,
            NotchTrackChange.isBetweenSongs(reading.playback, after: current, sources: listing) {
             gapReading = reading
             guard gapWork == nil else { return }
@@ -270,7 +297,68 @@ final class NotchMusicService: ObservableObject {
         gapReading = nil
     }
 
+    /// A reading from macOS: kept as the system's source, then the island
+    /// shows whichever source it follows.
     private func apply(_ reading: Reading) {
+        systemReading = reading
+        systemPlayback = reading.playback
+        systemArtwork = reading.artwork
+        publish(effectiveReading() ?? reading)
+    }
+
+    /// The add-on's tabs, as sources; the island may follow one of them.
+    func updateTabs(_ tabs: [TabSource]) {
+        guard tabs != tabSources else { return }
+        tabSources = tabs
+        guard let reading = effectiveReading(),
+              reading.playback != playback || reading.artwork !== artwork || awaitingPlayback else { return }
+        publish(reading)
+    }
+
+    /// The add-on lists a tab under another id: the island keeps following
+    /// it, and keeps when it started, before the new list arrives.
+    func renameTab(_ old: Int, to new: Int) {
+        mediaSources.rename(.tab(old), to: .tab(new))
+    }
+
+    /// Follows a tab until it goes away (or another source starts while it
+    /// is paused); nil goes back to following whatever started last.
+    func pinTab(_ id: Int?) {
+        mediaSources.pin(id.map(NotchMediaSources.Key.tab))
+        if let reading = effectiveReading() { publish(reading) }
+    }
+
+    private func effectiveReading() -> Reading? {
+        let system = systemReading?.playback
+        let browsers = ZigZagSupport.browserBundleIdentifiers
+        let systemIsBrowser = system?.track.appBundleIdentifier.map(browsers.contains) == true
+        // A browser's own reading stands for a tab the add-on already lists,
+        // or is stale while one of its tabs plays.
+        let coveredByTabs = systemIsBrowser && (tabSources.contains { $0.playback.isPlaying }
+            || tabSources.contains { $0.title == system?.track.title })
+        var candidates: [NotchMediaSources.Candidate] = []
+        if let system, !coveredByTabs { candidates.append(.init(key: .system, playing: system.isPlaying)) }
+        candidates += tabSources.map { .init(key: .tab($0.id), playing: $0.playback.isPlaying) }
+        guard let key = mediaSources.current(candidates) else {
+            currentTabID = nil
+            return systemReading
+        }
+        guard case .tab(let id) = key, let tab = tabSources.first(where: { $0.id == id }) else {
+            currentTabID = nil
+            return systemReading
+        }
+        currentTabID = id
+        let tint: NotchArtworkTint?
+        if let image = tab.artwork {
+            if let cached = tintCache, cached.image === image { tint = cached.tint }
+            else { tint = Self.artworkTint(of: image); tintCache = (image, tint) }
+        } else { tint = nil }
+        return Reading(playback: tab.playback, artwork: tab.artwork, tint: tint,
+                       sources: systemReading?.sources ?? [], automatic: systemReading?.automatic,
+                       selectedPID: systemReading?.selectedPID)
+    }
+
+    private func publish(_ reading: Reading) {
         let first = awaitingPlayback
         if trackChange.isNewSong(reading.playback, first: first) { trackChanges.send() }
         else if !first, let current = playback, NotchTrackChange.isBetweenSongs(reading.playback, after: current) {
@@ -417,6 +505,10 @@ final class NotchMusicService: ObservableObject {
         input = nil
         output = nil
         playback = nil
+        systemReading = nil
+        systemPlayback = nil
+        systemArtwork = nil
+        currentTabID = nil
         sources = []
         sourceIsAutomatic = true
         selectedSourcePID = nil
@@ -428,6 +520,11 @@ final class NotchMusicService: ObservableObject {
     typealias Command = NotchPlaybackCommand
 
     func selectSource(_ selection: NotchPlaybackSource.Selection?) {
+        // An app chosen, or automatic: the island follows macOS's player again.
+        if mediaSources.pinned != nil || currentTabID != nil {
+            mediaSources.pin(selection == nil ? nil : .system)
+            if let reading = effectiveReading() { publish(reading) }
+        }
         // Choosing what is already in effect changes nothing in the adapter,
         // so the page, its lyrics and the island's size stay as they are. A
         // choice stays in effect while the automatic player fills its gap.
@@ -550,6 +647,11 @@ final class NotchMusicService: ObservableObject {
 
     @discardableResult
     func send(_ command: Command, context: NotchPlaybackContext?) -> Bool {
+        // A tab's commands go to the add-on.
+        if let id = currentTabID, let route = tabCommandRoute, let playback,
+           context == nil || context == playback.commandContext, let handled = route(id, command, playback) {
+            return handled
+        }
         switch command {
         case .queue, .queuePlay: guard queueVisible, NotchQueueSupport.isEnabled() else { return false }
         default: break

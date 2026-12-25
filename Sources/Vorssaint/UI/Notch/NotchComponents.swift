@@ -843,11 +843,25 @@ struct NotchMenuButton<Label: View>: View {
     let title: String
     let items: [NotchMenuItem]
     var cornerRadius: CGFloat = 6
+    /// Entries read afresh on each click (nil keeps `items`); the menu opens
+    /// with whatever has arrived within a second.
+    var load: ((@escaping ([NotchMenuItem]?) -> Void) -> Void)? = nil
     @ViewBuilder let label: () -> Label
     @State private var anchor = NotchMenuAnchor()
 
     var body: some View {
-        Button { anchor.popUp(items) } label: { label() }
+        Button {
+            guard let load else { anchor.popUp(items); return }
+            let fallback = items
+            var opened = false
+            let open = { (entries: [NotchMenuItem]?) in
+                guard !opened else { return }
+                opened = true
+                anchor.popUp(entries ?? fallback)
+            }
+            load { entries in DispatchQueue.main.async { open(entries) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { open(nil) }
+        } label: { label() }
             .buttonStyle(NotchButtonStyle(cornerRadius: cornerRadius, lifts: false))
             .background(NotchMenuAnchorView(anchor: anchor))
             .accessibilityLabel(title)

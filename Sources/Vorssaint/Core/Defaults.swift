@@ -939,6 +939,24 @@ enum DefaultsKey {
     static let notchLyricsEnabled = "notchLyricsEnabled"
     static let notchLyricsOnline = "notchLyricsOnline"
     static let notchBrowserCovers = "notchBrowserCovers"
+    /// The browser's media in the music page, through Now Playing
+    /// Relay (the key keeps its first name, from when it held only zig~zag).
+    static let notchZigZagEnabled = "notchZigZagEnabled"
+    /// Its options: the list of the browser's tabs playing, and zig~zag's controls.
+    static let notchBrowserTabs = "notchBrowserTabs"
+    static let notchZigZagControls = "notchZigZagControls"
+    /// Whether the play/pause key acts on the browser tab really playing.
+    static let notchBrowserPlayKey = "notchBrowserPlayKey"
+    /// Whether the picture-in-picture button is offered beside zig~zag's controls.
+    static let notchZigZagPictureInPicture = "notchZigZagPictureInPicture"
+    /// Which buttons the cards of YouTube, SoundCloud and zig~zag show: the
+    /// 10-second jumps, and previous/next. All on unless turned off.
+    static let notchCardJumpsYouTube = "notchCardJumpsYouTube"
+    static let notchCardTrackButtonsYouTube = "notchCardTrackButtonsYouTube"
+    static let notchCardJumpsSoundCloud = "notchCardJumpsSoundCloud"
+    static let notchCardTrackButtonsSoundCloud = "notchCardTrackButtonsSoundCloud"
+    static let notchCardJumpsZigZag = "notchCardJumpsZigZag"
+    static let notchCardTrackButtonsZigZag = "notchCardTrackButtonsZigZag"
     static let notchLiveEqualizer = "notchLiveEqualizer"
     static let notchQueueEnabled = "notchQueueEnabled"
     static let notchDownloadsEnabled = "notchDownloadsEnabled"
@@ -1604,6 +1622,17 @@ enum Defaults {
         DefaultsKey.notchLyricsEnabled: true,
         DefaultsKey.notchLyricsOnline: false,
         DefaultsKey.notchBrowserCovers: false,
+        DefaultsKey.notchZigZagEnabled: true,
+        DefaultsKey.notchBrowserTabs: true,
+        DefaultsKey.notchZigZagControls: true,
+        DefaultsKey.notchBrowserPlayKey: false,
+        DefaultsKey.notchZigZagPictureInPicture: true,
+        DefaultsKey.notchCardJumpsYouTube: true,
+        DefaultsKey.notchCardTrackButtonsYouTube: true,
+        DefaultsKey.notchCardJumpsSoundCloud: true,
+        DefaultsKey.notchCardTrackButtonsSoundCloud: true,
+        DefaultsKey.notchCardJumpsZigZag: true,
+        DefaultsKey.notchCardTrackButtonsZigZag: true,
         DefaultsKey.notchLiveEqualizer: false,
         DefaultsKey.notchQueueEnabled: true,
         DefaultsKey.notchDownloadsEnabled: true,

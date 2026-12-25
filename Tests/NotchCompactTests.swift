@@ -41,6 +41,7 @@ enum NotchCompactTests {
         var contentSize = CGSize(width: 304, height: 122)
         var selected = NotchModule.controls
         var musicShowsVolume = false
+        var musicShowsZigZag = false
         var notice: NotchNotice?
         @Published var showingSections = false
         @Published var pinned = false

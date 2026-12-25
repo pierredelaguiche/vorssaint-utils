@@ -25,6 +25,22 @@ final class RadialNowPlayingService {
     func refresh(update: @escaping (RadialNowPlayingState) -> Void) {
         generation += 1
         let requestedGeneration = generation
+        // A browser tab the island follows stands in for
+        // macOS's own pick, which is often another tab.
+        let music = NotchMusicService.shared
+        if music.currentTabID != nil, let playback = music.playback {
+            let cover = music.artwork?.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
+            let snapshot = RadialNowPlayingSnapshot(title: playback.track.title, artist: playback.track.artist, album: nil,
+                                                    artworkData: cover, appBundleIdentifier: playback.track.appBundleIdentifier,
+                                                    appPID: playback.track.appPID)
+            state = .playing(snapshot)
+            update(state)
+            if let anchor = pendingPresentationAnchor {
+                pendingPresentationAnchor = nil
+                showCard(snapshot: snapshot, at: anchor)
+            }
+            return
+        }
         state = .loading
         update(.loading)
         bridge.fetch { [weak self] snapshot in

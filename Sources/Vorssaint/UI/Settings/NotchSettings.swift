@@ -30,6 +30,12 @@ struct NotchSettings: View {
     @AppStorage(DefaultsKey.notchLyricsEnabled) private var lyricsEnabled = true
     @AppStorage(DefaultsKey.notchLyricsOnline) private var lyricsOnline = false
     @AppStorage(DefaultsKey.notchBrowserCovers) private var browserCovers = false
+    @AppStorage(DefaultsKey.notchZigZagEnabled) private var zigZagEnabled = true
+    @AppStorage(DefaultsKey.notchZigZagPictureInPicture) private var zigZagPictureInPicture = true
+    @AppStorage(DefaultsKey.notchBrowserTabs) private var browserTabs = true
+    @AppStorage(DefaultsKey.notchZigZagControls) private var zigZagControls = true
+    @AppStorage(DefaultsKey.notchBrowserPlayKey) private var browserPlayKey = false
+    @ObservedObject private var zigZag = ZigZagBridge.shared
     @AppStorage(DefaultsKey.notchQueueEnabled) private var queueEnabled = true
     @AppStorage(DefaultsKey.notchLiveEqualizer) private var liveEqualizer = false
     @AppStorage(DefaultsKey.notchEnabled) private var enabled = false
@@ -474,6 +480,60 @@ struct NotchSettings: View {
             SettingsFeatureSwitchRow(symbol: "waveform", title: music.liveEqualizer,
                                      caption: NotchAudioLevelSupport.isSupported ? music.liveEqualizerHint : music.liveEqualizerUnavailable,
                                      isOn: $liveEqualizer, feature: .notchLiveEqualizer, enabled: NotchAudioLevelSupport.isSupported)
+            let zz = FeatureStrings.notchZigZag(l10n.language)
+            SettingsFeatureSwitchRow(symbol: AppFeature.notchZigZag.symbolName, title: zz.mediaEnable, caption: zz.mediaEnableHint,
+                                     isOn: $zigZagEnabled, feature: .notchZigZag)
+                .onChange(of: zigZagEnabled) { ZigZagBridge.shared.syncWithPreferences() }
+            if zigZagEnabled, AppFeature.notchZigZag.isAvailable {
+                Group {
+                    if zigZag.isConnected {
+                        SettingsRow(symbol: "checkmark.circle", title: zz.connected) {
+                            Button(zz.showAddon) { ZigZagBridge.shared.showAddon() }
+                        }
+                    } else {
+                        SettingsRow(symbol: "puzzlepiece.extension", title: zz.notConnected) {
+                            Button(zz.showAddon) { ZigZagBridge.shared.showAddon() }
+                        }
+                    }
+                }
+                .padding(.leading, settingsRowTextInset)
+                // Its options: every tab playing, and zig~zag's own controls.
+                switchRow("list.bullet.rectangle", zz.showTabs, caption: zz.showTabsHint, isOn: $browserTabs)
+                    .padding(.leading, settingsRowTextInset)
+                    .onChange(of: browserTabs) { ZigZagBridge.shared.syncWithPreferences() }
+                if browserTabs {
+                    switchRow("playpause", zz.playKey, caption: zz.playKeyHint, isOn: $browserPlayKey)
+                        .padding(.leading, settingsRowTextInset * 2)
+                        .onChange(of: browserPlayKey) { ZigZagBridge.shared.syncWithPreferences() }
+                    if browserPlayKey, !permissions.accessibility {
+                        PermissionRow(kind: .accessibility).padding(.leading, settingsRowTextInset * 2)
+                    }
+                    // Which buttons the cards of the sites with their own support show.
+                    SettingsRow(symbol: "slider.horizontal.3", title: zz.cardButtons, caption: zz.cardButtonsHint) { EmptyView() }
+                        .padding(.leading, settingsRowTextInset * 2)
+                    ForEach(ZigZagSupport.CardSite.allCases, id: \.self) { site in
+                        NotchCardButtonsRow(site: site, text: zz)
+                            .padding(.leading, settingsRowTextInset * 3)
+                    }
+                    // The sites the add-on leaves out (it keeps the list).
+                    SettingsRow(symbol: "eye.slash", title: zz.ignoredSites,
+                                caption: zigZag.ignoredSites.isEmpty ? zz.ignoredNone : zz.ignoredSitesHint) { EmptyView() }
+                        .padding(.leading, settingsRowTextInset * 2)
+                    ForEach(zigZag.ignoredSites, id: \.self) { host in
+                        NotchSiteRow(symbol: "globe", name: host) {
+                            Button(zz.stopIgnoring) { zigZag.stopIgnoring(host) }
+                        }
+                        .padding(.leading, settingsRowTextInset * 3)
+                    }
+                }
+                switchRow("point.topleft.down.to.point.bottomright.curvepath", zz.enable, caption: zz.enableHint, isOn: $zigZagControls)
+                    .padding(.leading, settingsRowTextInset)
+                    .onChange(of: zigZagControls) { ZigZagBridge.shared.syncWithPreferences() }
+                // Picture-in-picture from a cover presses the browser's shortcut.
+                if zigZagControls, !permissions.accessibility {
+                    PermissionRow(kind: .accessibility).padding(.leading, settingsRowTextInset * 2)
+                }
+            }
         case .notifications:
             let notifications = FeatureStrings.notchNotifications(l10n.language)
             switchRow("bell.slash", notifications.hideSystemBanner, caption: notifications.hideSystemBannerHint,
@@ -1152,5 +1212,57 @@ private struct NotchSilhouetteSample: View {
         .scaleEffect(0.5)
         .frame(width: 200, height: 24)
         .accessibilityHidden(true)
+    }
+}
+
+/// One site's card buttons, as two tick boxes.
+private struct NotchCardButtonsRow: View {
+    let site: ZigZagSupport.CardSite
+    let text: NotchZigZagStrings
+    @AppStorage private var jumps: Bool
+    @AppStorage private var trackButtons: Bool
+
+    init(site: ZigZagSupport.CardSite, text: NotchZigZagStrings) {
+        self.site = site
+        self.text = text
+        _jumps = AppStorage(wrappedValue: true, site.jumpsKey)
+        _trackButtons = AppStorage(wrappedValue: true, site.trackButtonsKey)
+    }
+
+    var body: some View {
+        NotchSiteRow(symbol: "play.rectangle", name: site.name) {
+            HStack(spacing: 14) {
+                Toggle(text.cardJumps, isOn: $jumps)
+                Toggle(text.cardTrackButtons, isOn: $trackButtons)
+            }
+            .toggleStyle(.checkbox)
+            .onChange(of: jumps) { ZigZagBridge.shared.syncWithPreferences() }
+            .onChange(of: trackButtons) { ZigZagBridge.shared.syncWithPreferences() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(site.name)
+    }
+}
+
+/// A row named by a site (a host, a site's own name) rather than by a
+/// localized label: Settings search has no word of its own to find there,
+/// so it is not a `SettingsRow`. Laid out like one.
+private struct NotchSiteRow<Accessory: View>: View {
+    let symbol: String
+    let name: String
+    @ViewBuilder let accessory: () -> Accessory
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 26, height: 26)
+                .background(Color.accentColor.opacity(0.12),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            Text(name).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 12)
+            accessory()
+        }
     }
 }

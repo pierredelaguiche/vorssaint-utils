@@ -11,6 +11,7 @@ struct NotchMusicView: View {
     @ObservedObject private var l10n = L10n.shared
     @ObservedObject private var features = FeatureRuntime.shared
     @ObservedObject private var shuffle = NotchShuffleService.shared
+    @ObservedObject private var zigZag = ZigZagBridge.shared
     @AppStorage(DefaultsKey.notchLyricsEnabled) private var lyricsEnabled = true
     @AppStorage(DefaultsKey.notchQueueEnabled) private var queueEnabled = true
     @AppStorage(DefaultsKey.notchMusicShowVolume) private var showVolume = false
@@ -26,6 +27,8 @@ struct NotchMusicView: View {
     private var showsLyrics: Bool { lyricsEnabled && AppFeature.notchLyrics.isAvailable }
     private var showsQueue: Bool { queueEnabled && AppFeature.notchQueue.isAvailable }
     private var showsVolume: Bool { showVolume && AppFeature.mixer.isAvailable }
+    /// zig~zag's row: its buttons while it plays, or the add-on it needs.
+    private var showsZigZag: Bool { !preview && zigZag.showsSection }
     private var openExtra: MusicExtra? {
         guard service.playback != nil else { return nil }
         switch extra {
@@ -46,7 +49,8 @@ struct NotchMusicView: View {
         let geometry = NotchService.shared.geometry
         let split = NotchLayout.musicSplit(
             height: size.height, extras: extrasHeight,
-            resting: NotchLayout.musicPlayerHeight(band: bandHeight, playing: service.playback != nil, showVolume: showsVolume),
+            resting: NotchLayout.musicPlayerHeight(band: bandHeight, playing: service.playback != nil, showVolume: showsVolume,
+                                                   showZigZag: service.playback != nil && showsZigZag),
             keepsPlayer: !preview && geometry.layout != .custom, extraOpen: openExtra != nil)
         // With the player gone the list starts below the camera's row, which
         // keeps its toggles; without that row they come back in one of their
@@ -56,7 +60,14 @@ struct NotchMusicView: View {
         VStack(spacing: NotchLayout.rowSpacing) {
             if split.showsPlayer {
                 if let playback = service.playback {
-                    player(playback)
+                    // Two or more browser tabs playing turn the player into cards.
+                    if !preview && zigZag.showsCards {
+                        NotchBrowserCards(topInset: NotchLayout.musicCardsTop(band: bandHeight), showsVolume: showsVolume)
+                            .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
+                    } else {
+                        player(playback)
+                            .transition(.opacity)
+                    }
                 } else if !service.awaitingPlayback {
                     idle
                 } else {
@@ -82,6 +93,7 @@ struct NotchMusicView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: zigZag.showsCards)
         // Beside the camera the row holds the song's extras, across from the cover.
         .notchBand(trailing: {
             if band.besideCamera, service.playback != nil { extraButtons }
@@ -206,6 +218,13 @@ struct NotchMusicView: View {
         .accessibilityElement(children: .contain)
     }
 
+    @ViewBuilder private var zigZagRow: some View {
+        if showsZigZag {
+            NotchZigZagSection()
+                .padding(.top, NotchLayout.rowSpacing)
+        }
+    }
+
     @ViewBuilder private var volumeRow: some View {
         if showsVolume {
             NotchAudioControls()
@@ -267,7 +286,11 @@ struct NotchMusicView: View {
     private func player(_ playback: NotchPlayback) -> some View {
         VStack(spacing: 0) {
             head(corner: !band.besideCamera && (showsLyrics || showsQueue || band.pageSectionsButton)) {
-                Button { RadialNowPlayingApplication.open(playback.track) } label: {
+                // A browser tab's cover opens it in picture-in-picture.
+                Button {
+                    if ZigZagBridge.shared.coverPictureInPicture(playback) { return }
+                    RadialNowPlayingApplication.open(playback.track)
+                } label: {
                     NotchArtwork(image: service.artwork, size: NotchLayout.musicArtworkSize, source: playback.track)
                         .scaleEffect(playback.isPlaying || reduceMotion ? 1 : 0.94)
                         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: playback.isPlaying)
@@ -276,6 +299,8 @@ struct NotchMusicView: View {
                 .help(text.mediaNowPlaying)
                 .accessibilityLabel(text.mediaNowPlaying)
             } titles: {
+                // The title brings its tab (or the player app) forward.
+                Button { ZigZagBridge.shared.showPlayer(playback) } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(playback.track.title ?? text.mediaNowPlaying)
                         .font(.system(size: 14, weight: .semibold))
@@ -287,9 +312,14 @@ struct NotchMusicView: View {
                         .foregroundStyle(service.commandFailed ? .orange : .secondary)
                         .lineLimit(1)
                 }
+                .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(FeatureStrings.notchZigZag(l10n.language).showTab)
             } accessory: {
                 // Which player the buttons drive, by its icon, when there is a choice.
-                if service.sources.count > 1 || !service.sourceIsAutomatic {
+                if service.sources.count + service.tabSources.count > 1 || !service.sourceIsAutomatic
+                    || service.pinnedTabID != nil {
                     sourceMenu(playback)
                 }
                 // Quiet beside the song, as the timeline's times are. The
@@ -309,6 +339,7 @@ struct NotchMusicView: View {
                 NotchMusicTransport(playback: playback, slot: slot)
             }
             .padding(.top, NotchLayout.rowSpacing)
+            zigZagRow
             volumeRow
             Color.clear.frame(height: NotchLayout.musicBottomRoom)
         }
@@ -322,13 +353,27 @@ struct NotchMusicView: View {
         let app = playback.track.appPID.map { NotchPlayerApps.app(pid: $0, bundle: playback.track.appBundleIdentifier) }
         let name = current?.displayName ?? app?.name ?? playback.track.appBundleIdentifier ?? extras.playbackSource
         let icon = app?.icon
-        var items = [NotchMenuItem(title: extras.automaticSource, checked: service.sourceIsAutomatic) { service.selectSource(nil) },
+        let pinnedTab = service.pinnedTabID
+        var items = [NotchMenuItem(title: extras.automaticSource, checked: service.sourceIsAutomatic && pinnedTab == nil) {
+                         service.pinTab(nil); service.selectSource(nil)
+                     },
                      .separator]
-        items += service.sources.map { source in
+        // A browser stands for its tabs, listed below.
+        let browsers = ZigZagSupport.browserBundleIdentifiers
+        items += service.sources.filter { service.tabSources.isEmpty || !browsers.contains($0.bundleIdentifier) }.map { source in
             let title = source.displayName ?? NotchPlayerApps.app(pid: source.pid, bundle: source.bundleIdentifier).name
                 ?? source.bundleIdentifier
             // The chosen row, even while the automatic player fills its gap.
-            return NotchMenuItem(title: title, checked: source.pid == service.selectedSourcePID) { service.selectSource(source.selection) }
+            return NotchMenuItem(title: title, checked: pinnedTab == nil && source.pid == service.selectedSourcePID) {
+                service.selectSource(source.selection)
+            }
+        }
+        if !service.tabSources.isEmpty {
+            items.append(.separator)
+            items += service.tabSources.map { tab in
+                NotchMenuItem(title: "\(tab.title) · \(tab.site)", checked: pinnedTab == tab.id,
+                              symbol: tab.playback.isPlaying ? "speaker.wave.2.fill" : "globe") { service.pinTab(tab.id) }
+            }
         }
         return NotchMenuButton(title: extras.playbackSource, items: items, cornerRadius: 6) {
             Group {

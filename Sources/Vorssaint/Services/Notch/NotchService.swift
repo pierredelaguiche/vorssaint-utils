@@ -901,6 +901,8 @@ final class NotchService: ObservableObject {
     }
 
     var musicShowsVolume: Bool { NotchSupport.showsMusicVolume() }
+    /// zig~zag's row below the transport, while zig~zag plays or needs its add-on.
+    var musicShowsZigZag: Bool { ZigZagBridge.shared.showsSection }
 
     /// The open island, with the row a level reading takes below the page
     /// while it shows there.
@@ -986,6 +988,7 @@ final class NotchService: ObservableObject {
                                      shortcutCount: shortcuts,
                                      sliderCount: sliders, controlsHaveMusic: controls.contains(.music), musicHasContent: NotchMusicService.shared.playback != nil,
                                      musicShowsVolume: musicShowsVolume,
+                                     musicShowsZigZag: musicShowsZigZag,
                                      musicExtraHeight: musicExtraHeight, fileMediaHeight: fileMediaHeight,
                                      systemCards: NotchSupport.systemCardCount(hasBattery: PowerSampler.hasInternalBattery,
                                                                                fans: SystemMonitor.shared.snapshot.fanSpeeds.count),
@@ -1262,6 +1265,8 @@ final class NotchService: ObservableObject {
 
     func syncWithPreferences() {
         preferenceSyncWork?.cancel(); preferenceSyncWork = nil
+        // zig~zag's bridge follows the island and its own switch.
+        ZigZagBridge.shared.syncWithPreferences()
         guard NotchSupport.isEnabled() else { stop(); return }
         if !running {
             running = true

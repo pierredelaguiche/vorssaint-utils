@@ -177,16 +177,26 @@ struct NotchTrackChange {
     }
 
     private var songs: [String: Song] = [:]
+    /// The songs each player showed lately. A browser with two tabs playing
+    /// hands Now Playing back and forth between them; a song that was just
+    /// showing comes back without being new.
+    private var recent: [String: [(song: Song, at: Date)]] = [:]
+    static let recentWindow: TimeInterval = 45
 
     /// Whether `playback` is a player moving on to another song. `first` marks
     /// the first reading since the reader started or changed source, which
     /// only sets where each player is.
-    mutating func isNewSong(_ playback: NotchPlayback?, first: Bool) -> Bool {
+    mutating func isNewSong(_ playback: NotchPlayback?, first: Bool, now: Date = Date()) -> Bool {
         guard let playback, let player = Self.player(of: playback), let song = Self.song(of: playback) else { return false }
+        let lately = (recent[player] ?? []).filter { now.timeIntervalSince($0.at) < Self.recentWindow }
+        let seenLately = lately.contains { $0.song.matches(song) }
+        // Only a song that showed playing counts as seen.
+        recent[player] = playback.isPlaying || first
+            ? Array((lately.filter { !$0.song.matches(song) } + [(song, now)]).suffix(6)) : lately
         guard !first else { songs[player] = song; return false }
         guard playback.isPlaying else { return false }
         guard let previous = songs.updateValue(song, forKey: player) else { return false }
-        return !previous.matches(song)
+        return !previous.matches(song) && !seenLately
     }
 
     /// Whether `next`, read after `current`, can be a player between songs:
@@ -207,7 +217,7 @@ struct NotchTrackChange {
         return !song.matches(played)
     }
 
-    mutating func reset() { songs = [:] }
+    mutating func reset() { songs = [:]; recent = [:] }
 
     private static func player(of playback: NotchPlayback) -> String? {
         playback.track.appBundleIdentifier ?? playback.track.appPID.map(String.init)

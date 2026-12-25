@@ -31,6 +31,8 @@ enum SettingsSearchCoverageTests {
     private static let exemptions: [String: String] = [
         "Strings.permissionRequired": "a banner asking for a missing permission",
         "FeatureHubStrings.neverUsedTitle": "a suggestion that shows only while some features stay unused",
+        "NotchZigZagStrings.connected": "the zig~zag add-on's connection state, not a setting",
+        "NotchZigZagStrings.notConnected": "the zig~zag add-on's connection state, not a setting",
     ]
 
     static func run(_ suite: TestSuite) {

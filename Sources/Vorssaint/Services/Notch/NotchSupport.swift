@@ -566,7 +566,8 @@ enum NotchLayout {
     /// shortcuts. Lists, grids and a rail that wraps take it all (nil).
     static func naturalContentWidth(_ module: NotchModule, controls: [NotchControlItem], within width: CGFloat) -> CGFloat? {
         switch module {
-        case .music: return musicContentWidth
+        // Cards with 10-second jumps take a little more room for their titles.
+        case .music: return musicContentWidth + (ZigZagSupport.section.wide ? ZigZagSupport.cardSkipRoom : 0)
         case .timer: return timerContentWidth
         case .controls:
             let shortcuts = controls.filter { !$0.isLevel && $0 != .music }.count
@@ -674,10 +675,43 @@ enum NotchLayout {
     }
     /// The whole player, the same in every preset; with nothing playing it
     /// has no timeline. The optional volume row keeps its full control height.
-    static func musicPlayerHeight(band: CGFloat, playing: Bool = true, showVolume: Bool = false) -> CGFloat {
+    static func musicPlayerHeight(band: CGFloat, playing: Bool = true, showVolume: Bool = false,
+                                  showZigZag: Bool = false) -> CGFloat {
+        // With two or more browser tabs playing, cards take the player's place.
+        if playing, ZigZagSupport.section.cards { return musicCardsHeight(band: band, showVolume: showVolume) }
+        return musicStandardPlayerHeight(band: band, playing: playing) + (showVolume ? rowSpacing + levelRowHeight : 0)
+            + (showZigZag ? rowSpacing + zigZagHeight : 0)
+    }
+
+    /// The player alone, as Vorssaint draws it without the mod.
+    static func musicStandardPlayerHeight(band: CGFloat, playing: Bool) -> CGFloat {
         musicHeadHeight(band: band) + musicHeadSpacing
             + (playing ? musicTimelineHeight + rowSpacing : 0) + musicTransportHeight + musicBottomRoom
-            + (showVolume ? rowSpacing + levelRowHeight : 0)
+    }
+
+    /// How much taller than the player the browser's cards (and
+    /// zig~zag's map below them) are; a preset island grows by it, as it does
+    /// for the volume row, rather than squeezing them.
+    static func musicCardsGrowth(band: CGFloat, playing: Bool) -> CGFloat {
+        guard playing, ZigZagSupport.section.cards else { return 0 }
+        return max(0, musicCardsHeight(band: band) - musicStandardPlayerHeight(band: band, playing: true))
+    }
+
+    /// zig~zag's own buttons, below the transport while zig~zag plays, its
+    /// map below them while that is open, and the browser's other tabs
+    /// playing above them.
+    static let zigZagRowHeight: CGFloat = 30
+    /// The cards start below the camera's row, where the cover reaches up.
+    static func musicCardsTop(band: CGFloat) -> CGFloat { band > 0 ? band + rowSpacing : 0 }
+    static func musicCardsHeight(band: CGFloat, showVolume: Bool = false) -> CGFloat {
+        musicCardsTop(band: band)
+            + ZigZagSupport.cardsHeight(ZigZagSupport.section, mapShown: ZigZagSupport.mapShown,
+                                        rowHeight: zigZagRowHeight, spacing: rowSpacing)
+            + musicBottomRoom + (showVolume ? rowSpacing + levelRowHeight : 0)
+    }
+    static var zigZagHeight: CGFloat {
+        ZigZagSupport.sectionHeight(ZigZagSupport.section, mapShown: ZigZagSupport.mapShown,
+                                    rowHeight: zigZagRowHeight, spacing: rowSpacing)
     }
 
     /// How the music page divides its height between the player and an open
@@ -2780,6 +2814,7 @@ struct NotchGeometry: Equatable {
                       detailHeight: CGFloat? = nil, shortcutCount: Int = 4,
                       sliderCount: Int = 2, controlsHaveMusic: Bool = true, musicHasContent: Bool = true,
                       musicShowsVolume: Bool = false,
+                      musicShowsZigZag: Bool = false,
                       musicExtraHeight: CGFloat = 0,
                       fileMediaHeight: CGFloat? = nil, systemCards: Int = 6, toolCount: Int? = 8,
                       capturePreviewHeight: CGFloat? = nil,
@@ -2819,8 +2854,10 @@ struct NotchGeometry: Equatable {
                 let player = NotchLayout.musicPlayerHeight(band: musicBandHeight, playing: musicHasContent)
                 // Presets grow for the optional row; a custom height keeps
                 // its limit and the page can scroll to the controls.
-                let volume = musicShowsVolume ? NotchLayout.rowSpacing + NotchLayout.levelRowHeight : 0
-                let room = budget + (layout == .custom ? 0 : volume)
+                let volume = (musicShowsVolume ? NotchLayout.rowSpacing + NotchLayout.levelRowHeight : 0)
+                    + (musicShowsZigZag ? NotchLayout.rowSpacing + NotchLayout.zigZagHeight : 0)
+                let room = budget + (layout == .custom ? 0 : volume
+                    + NotchLayout.musicCardsGrowth(band: musicBandHeight, playing: musicHasContent))
                 contentHeight = min(room, player + volume) + max(0, musicExtraHeight)
             case .system:
                 let cards = max(0, systemCards)
